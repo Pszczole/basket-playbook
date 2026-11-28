@@ -1,0 +1,146 @@
+package com.basketplaybook
+
+import com.basketplaybook.editor.PlayEditor
+import com.basketplaybook.model.Court
+import com.basketplaybook.model.PlayData
+import com.basketplaybook.model.PlayerLabel
+import com.basketplaybook.model.Point
+import com.basketplaybook.model.TokenType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayEditorTest {
+
+    private fun full(): PlayData {
+        var d = PlayData()
+        repeat(5) { d = PlayEditor.addToken(d, TokenType.OFFENSE) }
+        repeat(5) { d = PlayEditor.addToken(d, TokenType.DEFENSE) }
+        return PlayEditor.addToken(d, TokenType.BALL)
+    }
+
+    @Test fun maxFivePerTeamAndTenPlayers() {
+        var d = full()
+        assertEquals(10, d.players.size)
+        assertFalse(PlayEditor.canAdd(d, TokenType.OFFENSE))
+        assertFalse(PlayEditor.canAdd(d, TokenType.DEFENSE))
+        assertFalse(PlayEditor.canAdd(d, TokenType.BALL))
+        d = PlayEditor.addToken(d, TokenType.OFFENSE)
+        assertEquals(10, d.players.size)
+    }
+
+    @Test fun newPlayersGetUniqueLabelsAndPositions() {
+        val d = full()
+        val off = d.tokens.filter { it.type == TokenType.OFFENSE }.map { it.label }
+        assertEquals(listOf("1", "2", "3", "4", "5"), off)
+        assertEquals(d.tokens.size, d.tokens.map { it.id }.toSet().size)
+        val pos = d.players.map { d.initialPositions.getValue(it.id) }
+        assertEquals(pos.size, pos.toSet().size)
+    }
+
+    @Test fun ballStartsWithFirstOffensivePlayer() {
+        val d = full()
+        assertEquals("o1", d.initialBallHolder)
+        val positions = PlayEditor.currentPositions(d)
+        assertEquals(positions.getValue("o1") + Court.BALL_OFFSET, positions.getValue("ball"))
+    }
+
+    @Test fun labelValidation() {
+        listOf("00", "0", "7", "10", "99").forEach { assertTrue(it, PlayerLabel.isValid(it)) }
+        listOf("", "000", "01", "100", "-1", "a", "5a").forEach { assertFalse(it, PlayerLabel.isValid(it)) }
+    }
+
+    @Test fun setLabelAndDetectDuplicates() {
+        var d = full()
+        d = PlayEditor.setLabel(d, "o1", "00")
+        assertEquals("00", d.token("o1")!!.label)
+        assertTrue(PlayEditor.isLabelTaken(d, "o2", "00"))
+        assertFalse(PlayEditor.isLabelTaken(d, "d1", "00")) // inna drużyna
+        assertEquals(d, PlayEditor.setLabel(d, "o2", "123")) // niepoprawny numer ignorowany
+    }
+
+    @Test fun setupDragChangesInitialPositionOnly() {
+        val d = full()
+        val target = Point(5f, 5f)
+        val after = PlayEditor.commitDrag(d, "o3", listOf(d.initialPositions.getValue("o3"), target))
+        assertEquals(target, after.initialPositions["o3"])
+        assertTrue(after.steps.isEmpty())
+    }
+
+    @Test fun dragIsClampedToCourtArea() {
+        val d = full()
+        val after = PlayEditor.commitDrag(d, "o3", listOf(Point(1f, 1f), Point(-10f, 40f)))
+        assertEquals(Point(Court.MIN_X, Court.MAX_Y), after.initialPositions["o3"])
+    }
+
+    @Test fun recordingAddsMovesToLastStep() {
+        var d = PlayEditor.addStep(full())
+        val start = PlayEditor.currentPositions(d).getValue("o2")
+        val path = listOf(start, Point(start.x + 1f, start.y), Point(start.x + 2f, start.y + 1f))
+        d = PlayEditor.commitDrag(d, "o2", path)
+        assertEquals(1, d.steps.size)
+        assertEquals(1, d.steps[0].moves.size)
+        assertEquals("o2", d.steps[0].moves[0].tokenId)
+        assertEquals(path.last(), PlayEditor.currentPositions(d)["o2"])
+        // Pozycja startowa nie zmienia się w trybie nagrywania.
+        assertEquals(start, d.initialPositions["o2"])
+    }
+
+    @Test fun tinyMovesAreIgnoredWhileRecording() {
+        val d = PlayEditor.addStep(full())
+        val start = PlayEditor.currentPositions(d).getValue("o2")
+        assertEquals(d, PlayEditor.commitDrag(d, "o2", listOf(start, Point(start.x + 0.05f, start.y))))
+    }
+
+    @Test fun cannotAddStepWhenLastIsEmpty() {
+        val d = PlayEditor.addStep(full())
+        assertEquals(d, PlayEditor.addStep(d))
+    }
+
+    @Test fun passToPlayerSetsReceiver() {
+        var d = PlayEditor.addStep(full())
+        val pos = PlayEditor.currentPositions(d)
+        d = PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), pos.getValue("o2") + Point(0.3f, 0.3f)))
+        val move = d.steps[0].moves.single()
+        assertEquals("o2", move.receiverId)
+        val after = PlayEditor.currentPositions(d)
+        assertEquals(after.getValue("o2") + Court.BALL_OFFSET, after.getValue("ball"))
+    }
+
+    @Test fun passToEmptySpotLeavesLooseBall() {
+        var d = PlayEditor.addStep(full())
+        val pos = PlayEditor.currentPositions(d)
+        val spot = Point(7.5f, 12.5f)
+        d = PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), spot))
+        assertNull(d.steps[0].moves.single().receiverId)
+        assertEquals(spot, PlayEditor.currentPositions(d)["ball"])
+    }
+
+    @Test fun removingPlayerRemovesHisMovesAndBallLink() {
+        var d = PlayEditor.addStep(full())
+        val pos = PlayEditor.currentPositions(d)
+        d = PlayEditor.commitDrag(d, "o2", listOf(pos.getValue("o2"), Point(7f, 3f)))
+        d = PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), Point(7.2f, 3.2f)))
+        assertEquals("o2", d.steps[0].moves.last().receiverId)
+        d = PlayEditor.removeToken(d, "o2")
+        assertNull(d.token("o2"))
+        assertTrue(d.steps[0].moves.none { it.tokenId == "o2" })
+        assertNull(d.steps[0].moves.single().receiverId)
+    }
+
+    @Test fun removeLastStepGoesBackToSetup() {
+        var d = PlayEditor.addStep(full())
+        d = PlayEditor.removeLastStep(d)
+        assertTrue(PlayEditor.isSetupMode(d))
+    }
+
+    @Test fun ballFollowsDraggedHolder() {
+        val d = full()
+        val at = Point(9f, 9f)
+        val positions = PlayEditor.positionsWhileDragging(d, "o1", at)
+        assertEquals(at, positions["o1"])
+        assertEquals(at + Court.BALL_OFFSET, positions["ball"])
+    }
+}
