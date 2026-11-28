@@ -102,10 +102,12 @@ object PlayEditor {
         return play.tokens.any { it.id != id && it.type == type && it.label == label }
     }
 
-    fun addStep(play: PlayData): PlayData {
-        if (play.steps.isNotEmpty() && play.steps.last().moves.isEmpty()) return play
-        return play.copy(steps = play.steps + Step())
-    }
+    /** Nowy krok można dodać, gdy ostatni krok nie jest pusty. Liczba kroków nie jest ograniczona. */
+    fun canAddStep(play: PlayData): Boolean =
+        play.steps.isEmpty() || play.steps.last().moves.isNotEmpty()
+
+    fun addStep(play: PlayData): PlayData =
+        if (canAddStep(play)) play.copy(steps = play.steps + Step()) else play
 
     fun removeLastStep(play: PlayData): PlayData =
         if (play.steps.isEmpty()) play else play.copy(steps = play.steps.dropLast(1))

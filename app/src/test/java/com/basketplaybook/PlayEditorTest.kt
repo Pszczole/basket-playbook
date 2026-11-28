@@ -1,6 +1,7 @@
 package com.basketplaybook
 
 import com.basketplaybook.editor.PlayEditor
+import com.basketplaybook.engine.PlayEngine
 import com.basketplaybook.model.Court
 import com.basketplaybook.model.PlayData
 import com.basketplaybook.model.PlayerLabel
@@ -142,5 +143,42 @@ class PlayEditorTest {
         val positions = PlayEditor.positionsWhileDragging(d, "o1", at)
         assertEquals(at, positions["o1"])
         assertEquals(at + Court.BALL_OFFSET, positions["ball"])
+    }
+
+    /** Nagrywa [steps] kroków: w każdym zawodnik 2 przebiega w inne miejsce, co 3. krok – podanie. */
+    private fun recordSteps(steps: Int): PlayData {
+        var d = full()
+        val spots = listOf(Point(3f, 3f), Point(11f, 3f), Point(7.5f, 6f), Point(4f, 9f), Point(11f, 9f))
+        for (i in 0 until steps) {
+            d = PlayEditor.addStep(d)
+            val pos = PlayEditor.currentPositions(d)
+            d = PlayEditor.commitDrag(d, "o2", listOf(pos.getValue("o2"), spots[i % spots.size]))
+            if (i % 3 == 2) {
+                val holder = PlayEngine.finalState(d).ballHolder
+                val target = if (holder == "o2") "o1" else "o2"
+                val p2 = PlayEditor.currentPositions(d)
+                d = PlayEditor.commitDrag(d, "ball", listOf(p2.getValue("ball"), p2.getValue(target)))
+            }
+        }
+        return d
+    }
+
+    @Test fun manyStepsCanBeRecordedWithoutLimit() {
+        val d = recordSteps(30)
+        assertEquals(30, d.steps.size)
+        assertTrue(d.steps.all { it.moves.isNotEmpty() })
+        assertTrue(PlayEditor.canAddStep(d))
+        assertEquals(31, PlayEditor.addStep(d).steps.size)
+    }
+
+    @Test fun fifteenStepPlaybackIsContinuousAndEndsInFinalState() {
+        val d = recordSteps(15)
+        for (step in 1 until d.steps.size) {
+            val before = PlayEngine.positionsAt(d, step - 0.0001f)
+            val after = PlayEngine.positionsAt(d, step.toFloat())
+            before.forEach { (id, p) -> assertEquals("$id @ $step", 0f, p.distanceTo(after.getValue(id)), 0.01f) }
+        }
+        assertEquals(PlayEditor.currentPositions(d), PlayEngine.positionsAt(d, 15f))
+        assertEquals(d, com.basketplaybook.data.PlayJson.decode(com.basketplaybook.data.PlayJson.encode(d)))
     }
 }

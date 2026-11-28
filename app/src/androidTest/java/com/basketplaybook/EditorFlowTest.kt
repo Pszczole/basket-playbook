@@ -2,6 +2,7 @@ package com.basketplaybook
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -18,6 +19,7 @@ import com.basketplaybook.model.Point
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -103,5 +105,33 @@ class EditorFlowTest {
         rule.onNodeWithText("1 ruch").assertIsDisplayed()
         rule.onNodeWithTag("undo").performClick()
         rule.onNodeWithText("0 ruchów").assertIsDisplayed()
+    }
+
+    @Test fun recordFifteenStepsSaveAndReplay() {
+        rule.onNodeWithTag("newPlay").performClick()
+        rule.waitForIdle()
+        // Zawodnik 2 (start 2.2, 6.0) biega między dwoma punktami – po jednym ruchu na krok.
+        val a = Point(2.2f, 6.0f)
+        val b = Point(5.0f, 3.0f)
+        for (i in 1..15) {
+            rule.onNodeWithTag("addStep").performClick()
+            rule.onNodeWithTag("modeLabel").assertTextContains("krok $i", substring = true)
+            if (i % 2 == 1) dragOnCourt(a, b) else dragOnCourt(b, a)
+            rule.onNodeWithText("1 ruch").assertIsDisplayed()
+        }
+        rule.onNodeWithTag("addStep").assertIsEnabled() // brak limitu kroków
+
+        rule.onNodeWithTag("save").performClick()
+        rule.waitUntil(5_000) { runBlocking { app.playRepository.count() } == 1 }
+        val saved = runBlocking { app.playRepository.get(app.database.playDao().getAll().single().id)!! }
+        assertEquals(15, saved.data.steps.size)
+        assertTrue(saved.data.steps.all { it.moves.single().tokenId == "o2" })
+
+        rule.onNodeWithContentDescription("Wstecz").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("playRow")[0].performClick()
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(30_000)
+        rule.onNodeWithTag("stepLabel").assertTextContains("Krok 15 z 15")
     }
 }

@@ -253,8 +253,11 @@ private fun EditContent(
             ) { Icon(Icons.Filled.DeleteSweep, null); Spacer(Modifier.width(4.dp)); Text("Usuń krok") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val lastEmpty = data.steps.isNotEmpty() && data.steps.last().moves.isEmpty()
-            Button(onClick = viewModel::addStep, enabled = !lastEmpty, modifier = Modifier.weight(1f).testTag("addStep")) {
+            Button(
+                onClick = viewModel::addStep,
+                enabled = PlayEditor.canAddStep(data),
+                modifier = Modifier.weight(1f).testTag("addStep"),
+            ) {
                 Icon(Icons.Filled.Add, null); Spacer(Modifier.width(4.dp))
                 Text(if (setup) "Nagrywaj ruchy" else "Nowy krok")
             }
