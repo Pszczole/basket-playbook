@@ -49,7 +49,7 @@ class EditorViewModel(
             _state.value = if (existing != null) {
                 EditorUiState(
                     loading = false, playId = existing.id, name = existing.name,
-                    createdAt = existing.createdAt, data = existing.data,
+                    createdAt = existing.createdAt, data = PlayEditor.ensureBall(existing.data),
                 )
             } else {
                 EditorUiState(loading = false, name = "Zagrywka ${repository.count() + 1}", data = newPlayTemplate())
@@ -80,11 +80,22 @@ class EditorViewModel(
         val id = s.dragId ?: return
         val path = s.dragPath
         _state.update { it.copy(dragId = null, dragPath = emptyList()) }
+        val before = s.data
         mutate { PlayEditor.commitDrag(it, id, path) }
+        val isBall = before.token(id)?.type == TokenType.BALL
+        if (isBall && _state.value.data == before && path.size > 1 && path.first().distanceTo(path.last()) > 0.5f) {
+            _messages.value = "Upuść piłkę przy zawodniku – piłka zawsze musi być u jednego z zawodników"
+        }
     }
 
     fun addToken(type: TokenType) = mutate { PlayEditor.addToken(it, type) }
-    fun removeToken(id: String) = mutate { PlayEditor.removeToken(it, id) }
+    fun removeToken(id: String) {
+        if (!PlayEditor.canRemove(_state.value.data, id)) {
+            _messages.value = "Na boisku musi zostać co najmniej jeden zawodnik z piłką"
+            return
+        }
+        mutate { PlayEditor.removeToken(it, id) }
+    }
 
     /** Zwraca komunikat błędu albo null, jeśli numer został ustawiony. */
     fun setLabel(id: String, label: String): String? {
@@ -130,11 +141,10 @@ class EditorViewModel(
         const val ARG_PLAY_ID = "playId"
         private const val MAX_UNDO = 100
 
-        /** Nowa zagrywka: 5 zawodników ataku z piłką u rozgrywającego. */
+        /** Nowa zagrywka: 5 zawodników ataku z piłką u rozgrywającego (nr 1). */
         fun newPlayTemplate(): PlayData {
             var data = PlayData()
             repeat(5) { data = PlayEditor.addToken(data, TokenType.OFFENSE) }
-            data = PlayEditor.addToken(data, TokenType.BALL)
             return data
         }
 

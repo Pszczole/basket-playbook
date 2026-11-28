@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.basketplaybook.engine.PlayEngine
 import com.basketplaybook.model.PlayData
 import com.basketplaybook.model.Point
+import com.basketplaybook.model.TokenType
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -98,9 +99,13 @@ fun playbackPaths(play: PlayData, time: Float): List<PathDrawing> {
     return stepPathDrawings(play, index)
 }
 
-fun stepPathDrawings(play: PlayData, index: Int): List<PathDrawing> =
-    if (index !in play.steps.indices) emptyList()
-    else PlayEngine.stepPaths(play, index).mapNotNull { (id, pts) -> play.token(id)?.let { PathDrawing(it.type, pts) } }
+/** Ścieżki zawodników i podania (każde osobno, jako odcinek) w kroku [index]. */
+fun stepPathDrawings(play: PlayData, index: Int): List<PathDrawing> {
+    if (index !in play.steps.indices) return emptyList()
+    val players = PlayEngine.stepPaths(play, index).mapNotNull { (id, pts) -> play.token(id)?.let { PathDrawing(it.type, pts) } }
+    val passes = PlayEngine.stepPasses(play, index).map { PathDrawing(TokenType.BALL, it.path) }
+    return players + passes
+}
 
 @Composable
 fun PlaybackControls(state: PlaybackState, totalSteps: Int, modifier: Modifier = Modifier) {

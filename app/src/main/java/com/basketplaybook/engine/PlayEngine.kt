@@ -1,6 +1,7 @@
 package com.basketplaybook.engine
 
 import com.basketplaybook.model.Court
+import com.basketplaybook.model.Move
 import com.basketplaybook.model.PlayData
 import com.basketplaybook.model.Point
 
@@ -41,15 +42,14 @@ object PlayEngine {
         var state = initialState(play)
         val ballId = play.ball?.id
         for (i in 0 until stepCount.coerceAtMost(play.steps.size)) {
-            val step = play.steps[i]
             val positions = state.positions.toMutableMap()
             var ballFree = state.ballFree
             var holder = state.ballHolder
-            for (move in step.moves) {
+            for (move in play.steps[i].moves) {
                 if (move.path.isEmpty()) continue
                 if (move.tokenId == ballId) {
-                    ballFree = move.path.last()
-                    holder = move.receiverId?.takeIf { it in positions }
+                    val receiver = move.receiverId?.takeIf { it in positions }
+                    if (receiver != null) holder = receiver else { holder = null; ballFree = move.path.last() }
                 } else if (move.tokenId in positions) {
                     positions[move.tokenId] = move.path.last()
                 }
@@ -61,14 +61,26 @@ object PlayEngine {
 
     fun finalState(play: PlayData): BoardState = stateAfterSteps(play, play.steps.size)
 
-    /** Ścieżki każdego elementu w kroku (połączone, jeśli element był przesuwany kilka razy). */
-    fun stepPaths(play: PlayData, stepIndex: Int): Map<String, List<Point>> =
-        play.steps[stepIndex].moves.groupBy { it.tokenId }
+    /** Połączone ścieżki zawodników w kroku (zawodnik przesuwany kilka razy = jedna ścieżka). Bez piłki. */
+    fun stepPaths(play: PlayData, stepIndex: Int): Map<String, List<Point>> {
+        val ballId = play.ball?.id
+        return play.steps[stepIndex].moves.filter { it.tokenId != ballId }.groupBy { it.tokenId }
             .mapValues { (_, moves) -> PathMath.concat(moves.map { it.path }) }
             .filterValues { it.isNotEmpty() }
+    }
+
+    /** Podania w kroku, w kolejności nagrania. */
+    fun stepPasses(play: PlayData, stepIndex: Int): List<Move> {
+        val ballId = play.ball?.id ?: return emptyList()
+        return play.steps[stepIndex].moves.filter { it.tokenId == ballId && it.path.isNotEmpty() }
+    }
 
     /**
      * Pozycje wszystkich elementów (z piłką) w kroku [stepIndex] przy postępie [fraction] (0..1).
+     *
+     * Zawodnicy poruszają się jednocześnie przez cały krok. Jeśli w kroku jest kilka podań,
+     * czas kroku dzielony jest po równo i podania wykonywane są po kolei – piłka zawsze leci
+     * od aktualnej pozycji podającego do aktualnej pozycji łapiącego.
      */
     fun positionsInStep(play: PlayData, stepIndex: Int, fraction: Float): Map<String, Point> {
         val start = stateAfterSteps(play, stepIndex)
@@ -82,16 +94,28 @@ object PlayEngine {
         }
         if (ballId == null) return players
 
-        val ballPath = paths[ballId]
-        val ball: Point? = if (ballPath != null) {
-            val receiver = play.steps[stepIndex].moves.last { it.tokenId == ballId }.receiverId
-            val raw = PathMath.pointAt(ballPath, f)
-            val startAnchor = start.ballHolder?.let { players[it] }?.plus(Court.BALL_OFFSET) ?: ballPath.first()
-            val endAnchor = receiver?.let { players[it] }?.plus(Court.BALL_OFFSET) ?: ballPath.last()
-            // Płynne „przyklejenie” piłki do podającego na starcie i do łapiącego na końcu.
-            raw + (startAnchor - ballPath.first()) * (1f - f) + (endAnchor - ballPath.last()) * f
+        fun held(holder: String?, fallback: Point?): Point? =
+            holder?.let { players[it] }?.plus(Court.BALL_OFFSET) ?: fallback
+
+        val passes = stepPasses(play, stepIndex)
+        val ball: Point? = if (passes.isEmpty()) {
+            held(start.ballHolder, start.ballFree)
         } else {
-            start.ballHolder?.let { players[it] }?.plus(Court.BALL_OFFSET) ?: start.ballFree
+            val k = passes.size
+            val index = (f * k).toInt().coerceAtMost(k - 1)
+            val local = f * k - index
+            // Kto ma piłkę przed podaniem [index].
+            var holder = start.ballHolder
+            var free = start.ballFree
+            for (j in 0 until index) {
+                val r = passes[j].receiverId?.takeIf { it in players }
+                holder = r
+                if (r == null) free = passes[j].path.last()
+            }
+            val pass = passes[index]
+            val from = held(holder, free) ?: pass.path.first()
+            val to = held(pass.receiverId?.takeIf { it in players }, pass.path.last()) ?: pass.path.last()
+            from + (to - from) * local
         }
         return if (ball != null) players + (ballId to ball) else players
     }

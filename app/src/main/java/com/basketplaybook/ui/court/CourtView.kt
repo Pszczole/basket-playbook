@@ -1,7 +1,10 @@
 package com.basketplaybook.ui.court
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
@@ -63,6 +66,7 @@ fun CourtView(
     modifier: Modifier = Modifier,
     paths: List<PathDrawing> = emptyList(),
     activeId: String? = null,
+    highlightId: String? = null,
     onDragStart: ((id: String) -> Unit)? = null,
     onDragMove: ((Point) -> Unit)? = null,
     onDragEnd: (() -> Unit)? = null,
@@ -82,35 +86,26 @@ fun CourtView(
         .semantics { contentDescription = "Boisko" }
     if (onDragStart != null) {
         gestures = gestures.pointerInput(Unit) {
-            var draggingId: String? = null
-            var current = Point(0f, 0f)
-            detectDragGestures(
-                onDragStart = { offset ->
-                    val t = CourtTransform(Size(size.width.toFloat(), size.height.toFloat()))
-                    val id = hitTest(currentPlay, currentPositions, t.toMeters(offset))
-                    draggingId = id
-                    if (id != null) {
-                        current = currentPositions.getValue(id)
-                        dragStart?.invoke(id)
-                    }
-                },
-                onDrag = { change, amount ->
-                    if (draggingId != null) {
-                        change.consume()
-                        val t = CourtTransform(Size(size.width.toFloat(), size.height.toFloat()))
-                        current = Court.clamp(Point(current.x + amount.x / t.scale, current.y + amount.y / t.scale))
-                        dragMove?.invoke(current)
-                    }
-                },
-                onDragEnd = {
-                    if (draggingId != null) dragEnd?.invoke()
-                    draggingId = null
-                },
-                onDragCancel = {
-                    if (draggingId != null) dragEnd?.invoke()
-                    draggingId = null
-                },
-            )
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val t = CourtTransform(Size(size.width.toFloat(), size.height.toFloat()))
+                val touch = t.toMeters(down.position)
+                // Trafienie liczone w miejscu dotknięcia (a nie po przekroczeniu progu przesunięcia).
+                val id = hitTest(currentPlay, currentPositions, touch) ?: return@awaitEachGesture
+                val start = currentPositions[id] ?: return@awaitEachGesture
+                val slop = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                    ?: return@awaitEachGesture
+                // Element trzyma się palca z zachowaniem miejsca, w którym go złapano.
+                val grab = start - touch
+                fun at(position: Offset) = Court.clamp(t.toMeters(position) + grab)
+                dragStart?.invoke(id)
+                dragMove?.invoke(at(slop.position))
+                drag(slop.id) { change ->
+                    change.consume()
+                    dragMove?.invoke(at(change.position))
+                }
+                dragEnd?.invoke()
+            }
         }
     }
     if (onLongPress != null) {
@@ -126,6 +121,11 @@ fun CourtView(
         val t = CourtTransform(size)
         drawCourt(t)
         paths.forEach { drawMovePath(t, it) }
+        highlightId?.let { positions[it] }?.let { p ->
+            val c = t.toPx(p)
+            drawCircle(CourtColors.Ball.copy(alpha = 0.35f), t.m(Court.PLAYER_RADIUS * 1.7f), c)
+            drawCircle(CourtColors.Ball, t.m(Court.PLAYER_RADIUS * 1.7f), c, style = Stroke(t.m(0.1f)))
+        }
         // Zawodnicy pod spodem, piłka na wierzchu.
         play.players.forEach { token ->
             positions[token.id]?.let { drawToken(t, token, it, textMeasurer, token.id == activeId) }
@@ -134,16 +134,21 @@ fun CourtView(
     }
 }
 
-/** Najbliższy element pod palcem; piłka ma pierwszeństwo, bo jest mniejsza i leży na zawodniku. */
+/**
+ * Element pod palcem: piłka, jeśli palec jest bliżej piłki niż środka jakiegokolwiek zawodnika,
+ * w przeciwnym razie najbliższy zawodnik.
+ */
 fun hitTest(play: PlayData, positions: Map<String, Point>, at: Point): String? {
-    play.ball?.let { ball ->
-        val p = positions[ball.id]
-        if (p != null && p.distanceTo(at) <= Court.BALL_RADIUS * 2.2f) return ball.id
-    }
-    return play.players
+    val player = play.players
         .mapNotNull { tok -> positions[tok.id]?.let { tok.id to it.distanceTo(at) } }
         .filter { it.second <= Court.PLAYER_RADIUS * 1.8f }
-        .minByOrNull { it.second }?.first
+        .minByOrNull { it.second }
+    val ball = play.ball?.let { b -> positions[b.id]?.let { b.id to it.distanceTo(at) } }
+        ?.takeIf { it.second <= Court.BALL_RADIUS * 2.2f }
+    return when {
+        ball != null && (player == null || ball.second < player.second) -> ball.first
+        else -> player?.first
+    }
 }
 
 private fun DrawScope.drawCourt(t: CourtTransform) {

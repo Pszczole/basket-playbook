@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SportsBasketball
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -150,12 +149,13 @@ fun EditorScreen(
 
     editingTokenId?.let { id ->
         val token = state.data.token(id)
-        if (token == null) {
+        if (token == null || token.type == TokenType.BALL) {
             editingTokenId = null
         } else {
             TokenDialog(
                 type = token.type,
                 label = token.label,
+                canDelete = PlayEditor.canRemove(state.data, id),
                 onDismiss = { editingTokenId = null },
                 onSave = { label -> viewModel.setLabel(id, label).also { if (it == null) editingTokenId = null } },
                 onDelete = { viewModel.removeToken(id); editingTokenId = null },
@@ -204,10 +204,19 @@ private fun EditContent(
     } else {
         PlayEditor.currentPositions(data)
     }
+    val draggingBall = dragId != null && data.token(dragId)?.type == TokenType.BALL
     val paths = buildList {
         if (!setup) addAll(stepPathDrawings(data, data.steps.lastIndex))
-        if (!setup && dragId != null) data.token(dragId)?.let { add(PathDrawing(it.type, state.dragPath)) }
+        if (dragId != null && state.dragPath.size > 1) {
+            val type = data.token(dragId)?.type
+            when {
+                draggingBall -> add(PathDrawing(TokenType.BALL, listOf(state.dragPath.first(), state.dragPath.last())))
+                !setup && type != null -> add(PathDrawing(type, state.dragPath))
+            }
+        }
     }
+    // Podświetlenie zawodnika, który złapie piłkę po jej upuszczeniu.
+    val receiver = if (draggingBall && state.dragPath.isNotEmpty()) PlayEditor.findReceiver(data, state.dragPath.last()) else null
 
     StepHeader(data)
     CourtView(
@@ -215,6 +224,7 @@ private fun EditContent(
         positions = positions,
         paths = paths,
         activeId = dragId,
+        highlightId = receiver,
         modifier = Modifier.fillMaxWidth(),
         onDragStart = viewModel::onDragStart,
         onDragMove = viewModel::onDragMove,
@@ -236,11 +246,6 @@ private fun EditContent(
                 enabled = PlayEditor.canAdd(data, TokenType.DEFENSE),
                 modifier = Modifier.weight(1f).testTag("addDefense"),
             ) { Icon(Icons.Filled.Add, null); Text("Obrona $def/5") }
-            OutlinedButton(
-                onClick = { viewModel.addToken(TokenType.BALL) },
-                enabled = PlayEditor.canAdd(data, TokenType.BALL),
-                modifier = Modifier.testTag("addBall"),
-            ) { Icon(Icons.Filled.SportsBasketball, contentDescription = "Dodaj piłkę") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = viewModel::undo, enabled = state.canUndo, modifier = Modifier.weight(1f).testTag("undo")) {
@@ -269,11 +274,12 @@ private fun EditContent(
         }
         Text(
             text = if (setup) {
-                "Ustaw zawodników na pozycjach startowych. Upuść piłkę przy zawodniku, aby ją mu podać. " +
+                "Ustaw zawodników na pozycjach startowych. Przeciągnij piłkę do zawodnika, który ma zaczynać z piłką. " +
                     "Przytrzymaj zawodnika, aby zmienić numer lub go usunąć. Potem dotknij „Nagrywaj ruchy”."
             } else {
                 "Przeciągaj zawodników i piłkę – ruchy są nagrywane. Wszystkie ruchy w jednym kroku " +
-                    "odtwarzają się jednocześnie. Podanie: przeciągnij piłkę do zawodnika."
+                    "odtwarzają się jednocześnie. Podanie: przeciągnij piłkę do zawodnika (podświetli się). " +
+                    "Kilka podań w jednym kroku wykona się po kolei."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -342,20 +348,11 @@ private fun PreviewContent(data: PlayData, onClose: () -> Unit) {
 private fun TokenDialog(
     type: TokenType,
     label: String,
+    canDelete: Boolean,
     onDismiss: () -> Unit,
     onSave: (String) -> String?,
     onDelete: () -> Unit,
 ) {
-    if (type == TokenType.BALL) {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Piłka") },
-            text = { Text("Czy usunąć piłkę z zagrywki? Usunięte zostaną też wszystkie podania.") },
-            confirmButton = { TextButton(onClick = onDelete) { Text("Usuń piłkę") } },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
-        )
-        return
-    }
     var text by rememberSaveable { mutableStateOf(label) }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -373,7 +370,15 @@ private fun TokenDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.testTag("labelField"),
                 )
-                TextButton(onClick = onDelete) { Text("Usuń zawodnika", color = MaterialTheme.colorScheme.error) }
+                if (canDelete) {
+                    TextButton(onClick = onDelete) { Text("Usuń zawodnika", color = MaterialTheme.colorScheme.error) }
+                } else {
+                    Text(
+                        "Ostatniego zawodnika nie można usunąć – piłka musi mieć właściciela.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = { error = onSave(text) }) { Text("Zapisz") } },

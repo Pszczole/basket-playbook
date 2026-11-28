@@ -134,4 +134,39 @@ class EditorFlowTest {
         rule.mainClock.advanceTimeBy(30_000)
         rule.onNodeWithTag("stepLabel").assertTextContains("Krok 15 z 15")
     }
+
+    /** Zgłoszony scenariusz: zawodnik z piłką biegnie, potem podaje – w kolejnych krokach wielokrotnie. */
+    @Test fun dribbleThenPassRepeatedly() {
+        rule.onNodeWithTag("newPlay").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("addStep").performClick()
+        // 1 (7.5, 9.0) kozłuje w prawo, potem podaje do 3 (12.8, 6.0).
+        dragOnCourt(Point(7.5f, 9.0f), Point(10f, 7.5f))
+        dragOnCourt(Point(10.5f, 8.0f), Point(12.8f, 6.0f))
+        rule.onNodeWithText("2 ruchy").assertIsDisplayed()
+        // Krok 2: 3 biegnie pod kosz z piłką i podaje do 5 (13.7, 1.2).
+        rule.onNodeWithTag("addStep").performClick()
+        dragOnCourt(Point(12.8f, 6.0f), Point(10f, 3f))
+        dragOnCourt(Point(10.5f, 3.5f), Point(13.7f, 1.2f))
+        // Krok 3: 5 biegnie i oddaje do 1.
+        rule.onNodeWithTag("addStep").performClick()
+        dragOnCourt(Point(13.7f, 1.2f), Point(11f, 1f))
+        dragOnCourt(Point(11.5f, 1.5f), Point(10f, 7.5f))
+        rule.onNodeWithText("2 ruchy").assertIsDisplayed()
+
+        rule.onNodeWithTag("save").performClick()
+        rule.waitUntil(5_000) { runBlocking { app.playRepository.count() } == 1 }
+        val saved = runBlocking { app.playRepository.get(app.database.playDao().getAll().single().id)!! }
+        val receivers = saved.data.steps.map { s -> s.moves.single { it.tokenId == "ball" }.receiverId }
+        assertEquals(listOf("o3", "o5", "o1"), receivers)
+    }
+
+    @Test fun ballDroppedAwayFromPlayersReturnsToHolder() {
+        rule.onNodeWithTag("newPlay").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("addStep").performClick()
+        dragOnCourt(Point(8.0f, 9.5f), Point(7.5f, 13.5f))
+        rule.onNodeWithText("0 ruchów").assertIsDisplayed()
+        rule.onNodeWithText("Upuść piłkę przy zawodniku", substring = true).assertIsDisplayed()
+    }
 }

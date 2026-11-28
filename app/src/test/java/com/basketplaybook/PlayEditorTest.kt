@@ -110,16 +110,85 @@ class PlayEditorTest {
         assertEquals(after.getValue("o2") + Court.BALL_OFFSET, after.getValue("ball"))
     }
 
-    @Test fun passToEmptySpotLeavesLooseBall() {
-        var d = PlayEditor.addStep(full())
+    @Test fun passToEmptySpotIsRejected() {
+        val d = PlayEditor.addStep(full())
         val pos = PlayEditor.currentPositions(d)
-        val spot = Point(7.5f, 12.5f)
-        d = PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), spot))
-        assertNull(d.steps[0].moves.single().receiverId)
-        assertEquals(spot, PlayEditor.currentPositions(d)["ball"])
+        assertEquals(d, PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), Point(7.5f, 13.5f))))
     }
 
-    @Test fun removingPlayerRemovesHisMovesAndBallLink() {
+    @Test fun passBackToHolderIsIgnored() {
+        val d = PlayEditor.addStep(full())
+        val pos = PlayEditor.currentPositions(d)
+        assertEquals(d, PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), pos.getValue("o1"))))
+    }
+
+    @Test fun passAfterMovingHolderStartsFromNewPosition() {
+        // Scenariusz zgłoszony przez trenera: rozgrywający z piłką biegnie, potem podaje.
+        var d = PlayEditor.addStep(full())
+        val pos = PlayEditor.currentPositions(d)
+        val dribbleEnd = Point(10f, 7.5f)
+        d = PlayEditor.commitDrag(d, "o1", listOf(pos.getValue("o1"), dribbleEnd))
+        assertEquals(dribbleEnd + Court.BALL_OFFSET, PlayEditor.currentPositions(d)["ball"])
+        d = PlayEditor.commitDrag(d, "ball", listOf(dribbleEnd + Court.BALL_OFFSET, pos.getValue("o3")))
+        val pass = d.steps[0].moves.last()
+        assertEquals("o3", pass.receiverId)
+        assertEquals(dribbleEnd + Court.BALL_OFFSET, pass.path.first())
+        // Kolejny krok: odbiorca biegnie z piłką i podaje dalej.
+        d = PlayEditor.addStep(d)
+        val run = Point(10f, 3f)
+        d = PlayEditor.commitDrag(d, "o3", listOf(pos.getValue("o3"), run))
+        d = PlayEditor.commitDrag(d, "ball", listOf(run + Court.BALL_OFFSET, pos.getValue("o5")))
+        assertEquals("o5", d.steps[1].moves.last().receiverId)
+        // I jeszcze raz w tym samym kroku.
+        d = PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("o5") + Court.BALL_OFFSET, pos.getValue("o4")))
+        assertEquals("o4", PlayEngine.finalState(d).ballHolder)
+    }
+
+    @Test fun ballCannotBeAddedOrRemoved() {
+        val d = full()
+        assertFalse(PlayEditor.canAdd(d, TokenType.BALL))
+        assertFalse(PlayEditor.canRemove(d, "ball"))
+        assertEquals(d, PlayEditor.removeToken(d, "ball"))
+    }
+
+    @Test fun lastPlayerCannotBeRemoved() {
+        var d = PlayEditor.addToken(PlayData(), TokenType.OFFENSE)
+        assertEquals("o1", d.initialBallHolder)
+        assertFalse(PlayEditor.canRemove(d, "o1"))
+        d = PlayEditor.removeToken(d, "o1")
+        assertEquals(1, d.players.size)
+    }
+
+    @Test fun removingBallHolderPassesBallToNearestPlayer() {
+        val d = PlayEditor.removeToken(full(), "o1")
+        val holder = d.initialBallHolder
+        assertTrue(holder != null && d.token(holder) != null)
+        assertEquals("d1", holder) // obrońca 1 stoi najbliżej rozgrywającego
+    }
+
+    @Test fun setupBallDragChangesStartingHolder() {
+        val d = full()
+        val pos = PlayEditor.currentPositions(d)
+        val after = PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), pos.getValue("o2")))
+        assertEquals("o2", after.initialBallHolder)
+        assertEquals(d, PlayEditor.commitDrag(d, "ball", listOf(pos.getValue("ball"), Point(7.5f, 13.5f))))
+    }
+
+    @Test fun ensureBallRepairsOldPlays() {
+        val noBall = full().let { it.copy(tokens = it.tokens.filter { t -> t.type != TokenType.BALL }, initialBallHolder = null) }
+        val fixed = PlayEditor.ensureBall(noBall)
+        assertTrue(fixed.ball != null)
+        assertEquals("o1", fixed.initialBallHolder)
+
+        // Stara zagrywka z piłką upuszczoną bez odbiorcy -> piłka trafia do najbliższego zawodnika.
+        val loose = full().copy(steps = listOf(com.basketplaybook.model.Step(listOf(
+            com.basketplaybook.model.Move("ball", listOf(Point(8f, 9.5f), Point(12.5f, 6.2f))),
+        ))))
+        val repaired = PlayEditor.ensureBall(loose)
+        assertEquals("o3", repaired.steps[0].moves.single().receiverId)
+    }
+
+    @Test fun removingPlayerRemovesHisMovesAndPassesToHim() {
         var d = PlayEditor.addStep(full())
         val pos = PlayEditor.currentPositions(d)
         d = PlayEditor.commitDrag(d, "o2", listOf(pos.getValue("o2"), Point(7f, 3f)))
@@ -127,8 +196,8 @@ class PlayEditorTest {
         assertEquals("o2", d.steps[0].moves.last().receiverId)
         d = PlayEditor.removeToken(d, "o2")
         assertNull(d.token("o2"))
-        assertTrue(d.steps[0].moves.none { it.tokenId == "o2" })
-        assertNull(d.steps[0].moves.single().receiverId)
+        assertTrue(d.steps[0].moves.isEmpty())
+        assertEquals("o1", PlayEngine.finalState(d).ballHolder)
     }
 
     @Test fun removeLastStepGoesBackToSetup() {

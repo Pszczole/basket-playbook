@@ -9,7 +9,9 @@ Aplikacja na Androida (Kotlin + Jetpack Compose) dla trenerów koszykówki: ryso
 - Numery zawodników: `00` oraz `0–99` (przytrzymaj zawodnika → zmień numer / usuń).
 - **Ustawienie początkowe** → **Nagrywaj ruchy**: każde przeciągnięcie zawodnika lub piłki jest zapisywane jako ścieżka.
   Wszystkie ruchy w jednym kroku odtwarzają się jednocześnie, kolejne kroki – po kolei (bez limitu kroków).
-- Piłka „przykleja się” do zawodnika, przy którym ją upuścisz (podanie) i porusza się razem z nim (kozłowanie).
+- Piłka jest zawsze u jednego z zawodników (nie można jej usunąć). Przeciągnięcie piłki do zawodnika = podanie
+  (odbiorca podświetla się w trakcie przeciągania); upuszczona z dala od zawodników wraca do właściciela.
+  Zawodnik z piłką prowadzi ją ze sobą (kozłowanie). Kilka podań w jednym kroku wykonuje się po kolei.
 - Cofnij, usuń krok, podgląd, zmiana nazwy.
 - Odtwarzacz: play/pauza, oś czasu, poprzedni/następny krok, prędkość 0.5x / 1x / 2x.
 - Zapis zagrywek w lokalnej bazie (Room), lista z edycją i usuwaniem.

@@ -114,6 +114,36 @@ class PlayEngineTest {
         assertEquals(PlayEngine.initialState(p).allPositions("ball"), PlayEngine.positionsAt(p, 3f))
     }
 
+    @Test fun twoPassesInOneStepAreSequential() {
+        val o3 = Point(13f, 8f)
+        val p = play.copy(
+            tokens = play.tokens + Token("o3", TokenType.OFFENSE, "3"),
+            initialPositions = play.initialPositions + ("o3" to o3),
+            steps = listOf(Step(listOf(
+                Move("ball", listOf(a1 + Court.BALL_OFFSET, a2 + Court.BALL_OFFSET), receiverId = "o2"),
+                Move("ball", listOf(a2 + Court.BALL_OFFSET, o3 + Court.BALL_OFFSET), receiverId = "o3"),
+            ))),
+        )
+        assertPoint(a1 + Court.BALL_OFFSET, PlayEngine.positionsInStep(p, 0, 0f)["ball"])
+        assertPoint(Point(6f, 2f) + Court.BALL_OFFSET, PlayEngine.positionsInStep(p, 0, 0.25f)["ball"])
+        assertPoint(a2 + Court.BALL_OFFSET, PlayEngine.positionsInStep(p, 0, 0.5f)["ball"])
+        assertPoint(o3 + Court.BALL_OFFSET, PlayEngine.positionsInStep(p, 0, 1f)["ball"])
+        assertEquals("o3", PlayEngine.finalState(p).ballHolder)
+    }
+
+    @Test fun passAfterDribbleFollowsBothPlayers() {
+        // o1 kozłuje w górę, a w tym samym kroku podaje do o2 – piłka leci od biegnącego o1.
+        val p = play.copy(steps = listOf(Step(listOf(
+            Move("o1", listOf(a1, Point(2f, 6f))),
+            Move("ball", listOf(Point(2f, 6f) + Court.BALL_OFFSET, a2 + Court.BALL_OFFSET), receiverId = "o2"),
+        ))))
+        assertPoint(a1 + Court.BALL_OFFSET, PlayEngine.positionsInStep(p, 0, 0f)["ball"])
+        assertPoint(a2 + Court.BALL_OFFSET, PlayEngine.positionsInStep(p, 0, 1f)["ball"])
+        val mid = PlayEngine.positionsInStep(p, 0, 0.5f)
+        val expected = (Point(2f, 4f) + a2) * 0.5f + Court.BALL_OFFSET
+        assertPoint(expected, mid["ball"])
+    }
+
     @Test fun looseBallStaysWhereDropped() {
         val spot = Point(7f, 12f)
         val p = play.copy(steps = listOf(Step(listOf(Move("ball", listOf(a1 + Court.BALL_OFFSET, spot))))))

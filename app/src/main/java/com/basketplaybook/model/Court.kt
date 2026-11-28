@@ -20,7 +20,7 @@ object Court {
     const val NO_CHARGE_RADIUS = 1.25f
 
     const val PLAYER_RADIUS = 0.6f
-    const val BALL_RADIUS = 0.32f
+    const val BALL_RADIUS = 0.36f
     val BALL_OFFSET = Point(0.5f, 0.5f)
 
     val CENTER_X get() = WIDTH / 2f
